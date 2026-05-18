@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -9,6 +10,16 @@ import (
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
 )
+
+const (
+	ToolCallTypeFunction = "function"
+
+	ToolCallNameRead = "read"
+)
+
+type ReadToolCallArgs struct {
+	FilePath string `json:"file_path"`
+}
 
 func main() {
 	var prompt string
@@ -45,9 +56,9 @@ func main() {
 			Tools: []openai.ChatCompletionToolUnionParam{
 				{
 					OfFunction: &openai.ChatCompletionFunctionToolParam{
-						Type: "function",
+						Type: ToolCallTypeFunction,
 						Function: openai.FunctionDefinitionParam{
-							Name:        "Read",
+							Name:        ToolCallNameRead,
 							Description: openai.String("Read and return the contents of a file"),
 							Parameters: openai.FunctionParameters{
 								"type": "object",
@@ -75,6 +86,35 @@ func main() {
 
 	// You can use print statements as follows for debugging, they'll be visible when running tests.
 	fmt.Fprintln(os.Stderr, "Logs from your program will appear here!")
-	
-	fmt.Print(resp.Choices[0].Message.Content)
+
+	if len(resp.Choices[0].Message.ToolCalls) == 0 {
+		fmt.Print(resp.Choices[0].Message.Content)
+		return
+	}
+
+	toolCall := resp.Choices[0].Message.ToolCalls[0]
+
+	if toolCall.Type == ToolCallTypeFunction && toolCall.Function.Name == ToolCallNameRead {
+		args := &ReadToolCallArgs{}
+
+		if uErr := json.Unmarshal([]byte(toolCall.Function.Arguments), args); uErr != nil {
+			panic(uErr)
+		}
+
+		fileContents := readFile(args.FilePath)
+
+		_, wErr := os.Stdout.Write(fileContents)
+		if wErr != nil {
+			panic(wErr)
+		}
+	}
+}
+
+func readFile(filePath string) []byte {
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		panic(err)
+	}
+
+	return data
 }
