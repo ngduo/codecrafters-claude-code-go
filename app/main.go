@@ -19,11 +19,17 @@ const (
 
 	ToolCallTypeFunction = "function"
 
-	ToolCallNameRead = "read"
+	ToolCallNameRead  = "read"
+	ToolCallNameWrite = "write"
 )
 
 type ReadToolCallArgs struct {
 	FilePath string `json:"file_path"`
+}
+
+type WriteToolCallArgs struct {
+	FilePath string `json:"file_path"`
+	Content  string `json:"content"`
 }
 
 type Message struct {
@@ -72,7 +78,7 @@ func main() {
 	})
 
 	for {
-		resp := callModel(apiKey, baseUrl, messages)
+		resp := callModel(apiKey, baseUrl, messages, "anthropic/claude-haiku-4.5")
 
 		if len(resp.Choices) == 0 {
 			panic("No choices in response")
@@ -105,7 +111,8 @@ func main() {
 			},
 		})
 
-		if toolCall.Type == ToolCallTypeFunction && toolCall.Function.Name == ToolCallNameRead {
+		switch toolCall.Function.Name {
+		case ToolCallNameRead:
 			args := &ReadToolCallArgs{}
 
 			if uErr := json.Unmarshal([]byte(toolCall.Function.Arguments), args); uErr != nil {
@@ -120,39 +127,36 @@ func main() {
 				Content:    string(fileContents),
 				ToolCallID: toolCall.ID,
 			})
+		case ToolCallNameWrite:
+			args := &WriteToolCallArgs{}
+
+			if uErr := json.Unmarshal([]byte(toolCall.Function.Arguments), args); uErr != nil {
+				panic(uErr)
+			}
+
+			if wErr := writeFile(args.FilePath, args.Content); wErr != nil {
+				panic(wErr)
+			}
+
+			messages = append(messages, &Message{
+				Role:       RoleTool,
+				Content:    "File written successfully",
+				ToolCallID: toolCall.ID,
+			})
 		}
 	}
 }
 
-func callModel(apiKey string, baseUrl string, prompts []*Message) *openai.ChatCompletion {
+func callModel(apiKey string, baseUrl string, prompts []*Message, modelName string) *openai.ChatCompletion {
 	client := openai.NewClient(option.WithAPIKey(apiKey), option.WithBaseURL(baseUrl))
 	messages := prepareModelMessages(prompts)
+	tools := prepareModelTools()
 
 	resp, err := client.Chat.Completions.New(context.Background(),
 		openai.ChatCompletionNewParams{
-			Model:    "anthropic/claude-haiku-4.5",
+			Model:    modelName,
 			Messages: messages,
-			Tools: []openai.ChatCompletionToolUnionParam{
-				{
-					OfFunction: &openai.ChatCompletionFunctionToolParam{
-						Type: ToolCallTypeFunction,
-						Function: openai.FunctionDefinitionParam{
-							Name:        ToolCallNameRead,
-							Description: openai.String("Read and return the contents of a file"),
-							Parameters: openai.FunctionParameters{
-								"type": "object",
-								"properties": map[string]any{
-									"file_path": map[string]any{
-										"type":        "string",
-										"description": "the path to the file to read",
-									},
-								},
-								"required": []string{"file_path"},
-							},
-						},
-					},
-				},
-			},
+			Tools:    tools,
 		},
 	)
 
@@ -209,6 +213,53 @@ func prepareModelMessages(prompts []*Message) []openai.ChatCompletionMessagePara
 	return modelMessages
 }
 
+func prepareModelTools() []openai.ChatCompletionToolUnionParam {
+	return []openai.ChatCompletionToolUnionParam{
+		{
+			OfFunction: &openai.ChatCompletionFunctionToolParam{
+				Type: ToolCallTypeFunction,
+				Function: openai.FunctionDefinitionParam{
+					Name:        ToolCallNameRead,
+					Description: openai.String("Read and return the contents of a file"),
+					Parameters: openai.FunctionParameters{
+						"type":     "object",
+						"required": []string{"file_path"},
+						"properties": map[string]any{
+							"file_path": map[string]any{
+								"type":        "string",
+								"description": "the path to the file to read",
+							},
+						},
+					},
+				},
+			},
+		},
+		{
+			OfFunction: &openai.ChatCompletionFunctionToolParam{
+				Type: ToolCallTypeFunction,
+				Function: openai.FunctionDefinitionParam{
+					Name:        ToolCallNameWrite,
+					Description: openai.String("Write contents to a file"),
+					Parameters: openai.FunctionParameters{
+						"type":     "object",
+						"required": []string{"file_path", "content"},
+						"properties": map[string]any{
+							"file_path": map[string]any{
+								"type":        "string",
+								"description": "the path of the file to write to",
+							},
+							"content": map[string]any{
+								"type":        "string",
+								"description": "the content to write to the file",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
 func readFile(filePath string) []byte {
 	data, err := os.ReadFile(filePath)
 	if err != nil {
@@ -216,4 +267,8 @@ func readFile(filePath string) []byte {
 	}
 
 	return data
+}
+
+func writeFile(filePath string, content string) error {
+	return os.WriteFile(filePath, []byte(content), 0644)
 }
