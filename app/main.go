@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
@@ -21,6 +22,7 @@ const (
 
 	ToolCallNameRead  = "read"
 	ToolCallNameWrite = "write"
+	ToolCallNameBash  = "bash"
 )
 
 type ReadToolCallArgs struct {
@@ -30,6 +32,10 @@ type ReadToolCallArgs struct {
 type WriteToolCallArgs struct {
 	FilePath string `json:"file_path"`
 	Content  string `json:"content"`
+}
+
+type BashToolCallArgs struct {
+	Command string `json:"command"`
 }
 
 type Message struct {
@@ -141,6 +147,20 @@ func main() {
 			messages = append(messages, &Message{
 				Role:       RoleTool,
 				Content:    "File written successfully",
+				ToolCallID: toolCall.ID,
+			})
+		case ToolCallNameBash:
+			args := &BashToolCallArgs{}
+
+			if uErr := json.Unmarshal([]byte(toolCall.Function.Arguments), args); uErr != nil {
+				panic(uErr)
+			}
+
+			output := execCommand(args.Command)
+
+			messages = append(messages, &Message{
+				Role:       RoleTool,
+				Content:    output,
 				ToolCallID: toolCall.ID,
 			})
 		}
@@ -257,6 +277,25 @@ func prepareModelTools() []openai.ChatCompletionToolUnionParam {
 				},
 			},
 		},
+		{
+			OfFunction: &openai.ChatCompletionFunctionToolParam{
+				Type: ToolCallTypeFunction,
+				Function: openai.FunctionDefinitionParam{
+					Name:        ToolCallNameBash,
+					Description: openai.String("Execute a shell command"),
+					Parameters: openai.FunctionParameters{
+						"type":     "object",
+						"required": []string{"command"},
+						"properties": map[string]any{
+							"command": map[string]any{
+								"type":        "string",
+								"description": "the command to execute",
+							},
+						},
+					},
+				},
+			},
+		},
 	}
 }
 
@@ -271,4 +310,10 @@ func readFile(filePath string) []byte {
 
 func writeFile(filePath string, content string) error {
 	return os.WriteFile(filePath, []byte(content), 0644)
+}
+
+func execCommand(command string) string {
+	cmdOutput, _ := exec.Command("bash", "-c", command).CombinedOutput()
+
+	return string(cmdOutput)
 }
