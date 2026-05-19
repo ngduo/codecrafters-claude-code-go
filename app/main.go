@@ -68,6 +68,12 @@ func main() {
 
 	apiKey := os.Getenv("OPENROUTER_API_KEY")
 	baseUrl := os.Getenv("OPENROUTER_BASE_URL")
+	modelName := os.Getenv("OPENROUTER_MODEL_NAME")
+
+	if modelName == "" {
+		modelName = "anthropic/claude-haiku-4.5"
+	}
+
 	if baseUrl == "" {
 		baseUrl = "https://openrouter.ai/api/v1"
 	}
@@ -76,6 +82,10 @@ func main() {
 		panic("Env variable OPENROUTER_API_KEY not found")
 	}
 
+	executeAgentLoop(prompt, apiKey, baseUrl, modelName)
+}
+
+func executeAgentLoop(prompt string, apiKey string, baseUrl string, modelName string) {
 	var messages []*Message
 
 	messages = append(messages, &Message{
@@ -84,7 +94,7 @@ func main() {
 	})
 
 	for {
-		resp := callModel(apiKey, baseUrl, messages, "anthropic/claude-haiku-4.5")
+		resp := callModel(apiKey, baseUrl, messages, modelName)
 
 		if len(resp.Choices) == 0 {
 			panic("No choices in response")
